@@ -3,6 +3,7 @@ package com.palordersoftworks.brokenstarsmpmod.framework.permissions;
 import com.palordersoftworks.brokenstarsmpmod.framework.BrokenStarsFramework;
 import com.palordersoftworks.brokenstarsmpmod.framework.mechanics.MechanicContext;
 import com.palordersoftworks.brokenstarsmpmod.teams.TeamManager;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
@@ -39,9 +40,14 @@ public final class FrameworkPermissionService {
             return active.isEmpty() ? null : active.get(0).id();
         });
         LpHook.registerContextCalculator("group", CONTEXT_GROUP,
-                player -> LpHook.primaryGroup(player.getUUID()).orElse(null));
+                player -> LpHook.cachedPrimaryGroup(player.getUUID()).orElse(null));
         LpHook.registerContextCalculator("dimension", CONTEXT_DIMENSION,
                 player -> String.valueOf(player.level().dimension().identifier()));
+
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                LpHook.refreshPrimaryGroup(handler.player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                LpHook.clearPrimaryGroup(handler.player.getUUID()));
     }
 
     public static void shutdown() {
@@ -54,7 +60,7 @@ public final class FrameworkPermissionService {
         }
         MechanicContext.Builder builder = base.toBuilder();
         if (base.rank() == null) {
-            LpHook.primaryGroup(player.getUUID()).ifPresent(builder::rank);
+            LpHook.refreshPrimaryGroup(player).ifPresent(builder::rank);
         }
         if (base.team() == null) {
             TeamManager.TeamData team = TeamManager.getTeamOf(player.getUUID());
@@ -73,7 +79,7 @@ public final class FrameworkPermissionService {
     }
 
     public static Function<ServerPlayer, String> groupResolver() {
-        return player -> LpHook.primaryGroup(player.getUUID()).orElse(null);
+        return player -> LpHook.refreshPrimaryGroup(player).orElse(null);
     }
 
     private static String sanitize(String value) {

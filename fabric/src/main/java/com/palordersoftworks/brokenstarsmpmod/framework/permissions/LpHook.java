@@ -10,6 +10,7 @@ import net.luckperms.api.context.ImmutableContextSet;
 import net.luckperms.api.model.group.Group;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.query.QueryOptions;
+import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 
 import java.util.Optional;
@@ -20,8 +21,9 @@ import java.util.function.Function;
 
 public final class LpHook {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final ConcurrentMap<String, ContextCalculator<net.minecraft.server.level.ServerPlayer>> CALCULATORS =
+    private static final ConcurrentMap<String, ContextCalculator<ServerPlayer>> CALCULATORS =
             new ConcurrentHashMap<>();
+    private static final ConcurrentMap<UUID, String> PRIMARY_GROUPS = new ConcurrentHashMap<>();
     private static volatile boolean broken;
 
     private LpHook() {
@@ -91,19 +93,49 @@ public final class LpHook {
     }
 
     public static Optional<String> primaryGroup(UUID uuid) {
+        if (uuid == null) {
+            return Optional.empty();
+        }
         User user = user(uuid);
         if (user == null) {
+            PRIMARY_GROUPS.remove(uuid);
             return Optional.empty();
         }
         try {
             String group = user.getPrimaryGroup();
             if (group == null || group.isBlank()) {
+                PRIMARY_GROUPS.remove(uuid);
                 return Optional.empty();
             }
             Group loaded = get().getGroupManager().getGroup(group);
-            return Optional.ofNullable(loaded == null ? group : loaded.getName());
+            String resolved = loaded == null ? group : loaded.getName();
+            PRIMARY_GROUPS.put(uuid, resolved);
+            return Optional.of(resolved);
         } catch (Throwable throwable) {
             return Optional.empty();
+        }
+    }
+
+    public static Optional<String> cachedPrimaryGroup(UUID uuid) {
+        return Optional.ofNullable(uuid == null ? null : PRIMARY_GROUPS.get(uuid));
+    }
+
+    public static Optional<String> refreshPrimaryGroup(ServerPlayer player) {
+        if (player == null) {
+            return Optional.empty();
+        }
+        UUID uuid = player.getUUID();
+        String previous = PRIMARY_GROUPS.get(uuid);
+        Optional<String> resolved = primaryGroup(uuid);
+        if (!java.util.Objects.equals(previous, resolved.orElse(null))) {
+            signalContextUpdate(player);
+        }
+        return resolved;
+    }
+
+    public static void clearPrimaryGroup(UUID uuid) {
+        if (uuid != null) {
+            PRIMARY_GROUPS.remove(uuid);
         }
     }
 
@@ -144,14 +176,14 @@ public final class LpHook {
     }
 
     public static boolean registerContextCalculator(String id, String contextKey,
-                                                    Function<net.minecraft.server.level.ServerPlayer, String> value) {
+                                                    Function<ServerPlayer, String> value) {
         if (!available()) {
             return false;
         }
         try {
-            ContextCalculator<net.minecraft.server.level.ServerPlayer> calculator = new ContextCalculator<>() {
+            ContextCalculator<ServerPlayer> calculator = new ContextCalculator<>() {
                 @Override
-                public void calculate(net.minecraft.server.level.ServerPlayer target, ContextConsumer consumer) {
+                public void calculate(ServerPlayer target, ContextConsumer consumer) {
                     String applied = value.apply(target);
                     if (applied != null && !applied.isBlank()) {
                         consumer.accept(contextKey, applied);
@@ -175,7 +207,7 @@ public final class LpHook {
     }
 
     public static void unregisterContextCalculator(String id) {
-        ContextCalculator<net.minecraft.server.level.ServerPlayer> calculator = CALCULATORS.remove(id);
+        ContextCalculator<ServerPlayer> calculator = CALCULATORS.remove(id);
         if (calculator == null) {
             return;
         }
@@ -185,7 +217,7 @@ public final class LpHook {
         }
     }
 
-    public static void signalContextUpdate(net.minecraft.server.level.ServerPlayer player) {
+    public static void signalContextUpdate(ServerPlayer player) {
         if (!available() || player == null) {
             return;
         }
@@ -199,5 +231,6 @@ public final class LpHook {
         for (String id : CALCULATORS.keySet()) {
             unregisterContextCalculator(id);
         }
+        PRIMARY_GROUPS.clear();
     }
 }
