@@ -85,9 +85,21 @@ public final class TranslationProbeController {
         return false;
     }
 
+    private static boolean isVexBotPlayer(ServerPlayer player) {
+        for (Class<?> type = player.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getName().equals("vexbot.fakeplayer.bot.BotPlayer")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean isProbeExempt(ServerPlayer player) {
         if (player == null) {
             return false;
+        }
+        if (isVexBotPlayer(player)) {
+            return true;
         }
 
         try {
